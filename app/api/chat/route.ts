@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 
 import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
+import { errorType } from "@/lib/agent/errors";
 import { getModel, PROVIDER } from "@/lib/agent/providers";
 import { tools } from "@/lib/agent/tools";
 import { isRateLimited } from "@/lib/rate-limit";
@@ -92,7 +93,9 @@ export async function POST(req: Request) {
       includeRuntimeContext: { provider: true, agentVersion: true },
     },
     onError: ({ error }) => {
-      Sentry.captureException(error);
+      Sentry.captureException(error, {
+        tags: { provider: PROVIDER, error_type: errorType(error) },
+      });
     },
   });
 

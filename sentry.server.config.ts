@@ -2,6 +2,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { failureHooks } from "@/lib/agent/span-errors";
 import { dataCollection } from "@/lib/sentry-privacy";
 
 Sentry.init({
@@ -12,8 +13,15 @@ Sentry.init({
 
   dataCollection,
 
-  // Agent tracing: model calls, tool calls and token usage from the AI SDK.
-  integrations: [
-    Sentry.vercelAIIntegration({ recordInputs: true, recordOutputs: true }),
+  integrations: (defaults) => [
+    // Dedupe drops an error identical to the previous one, which hides repeated
+    // rate limits (v1: five Groq 429s became one event).
+    ...defaults.filter(({ name }) => name !== "Dedupe"),
+    // Agent tracing: model calls, tool calls and token usage from the AI SDK.
+    Sentry.vercelAIIntegration({
+      recordInputs: true,
+      recordOutputs: true,
+      ...failureHooks,
+    }),
   ],
 });
