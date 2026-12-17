@@ -103,6 +103,7 @@ export async function POST(req: Request) {
   });
 
   return createUIMessageStreamResponse({
-    stream: toUIMessageStream({ stream: result.stream }),
+    // Visitors only get the answer, not the model's reasoning.
+    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false }),
   });
 }
