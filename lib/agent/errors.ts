@@ -10,3 +10,20 @@ export function errorType(error: unknown): ErrorType {
   if (status === 503 || status === 529) return "overloaded";
   return "other";
 }
+
+// Is another provider worth trying? A bad request would fail everywhere, but a
+// rejected key, a limit, an outage or a network error is specific to one provider.
+export function canFallBack(error: unknown) {
+  const status = statusOf(error);
+  return !status || [401, 403, 429].includes(status) || status >= 500;
+}
+
+// How long to wait before retrying the same provider, if it asked for under 3 seconds.
+export function shortRetryMs(error: unknown) {
+  const value = (error as { responseHeaders?: Record<string, string> } | null)
+    ?.responseHeaders?.["retry-after"];
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const ms = Number.isNaN(seconds) ? Date.parse(value) - Date.now() : seconds * 1000;
+  return ms < 3000 ? Math.max(0, ms) : undefined;
+}

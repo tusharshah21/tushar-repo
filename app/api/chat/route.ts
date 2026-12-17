@@ -11,7 +11,8 @@ import { z } from "zod";
 
 import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
-import { getModel, PROVIDER } from "@/lib/agent/providers";
+import { modelWithFallback } from "@/lib/agent/fallback";
+import { PROVIDER, PROVIDERS } from "@/lib/agent/providers";
 import { tools } from "@/lib/agent/tools";
 import { isRateLimited } from "@/lib/rate-limit";
 
@@ -79,13 +80,13 @@ export async function POST(req: Request) {
   Sentry.setUser({ id: body.userId });
 
   const result = streamText({
-    model: getModel(PROVIDER),
+    model: modelWithFallback(PROVIDERS),
     instructions: INSTRUCTIONS,
     messages: await convertToModelMessages(body.messages),
     tools,
     stopWhen: isStepCount(5),
     maxOutputTokens: 4096,
-    maxRetries: 0, // show every provider error, such as a 429, in Sentry
+    maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,
     runtimeContext: { provider: PROVIDER, agentVersion: AGENT_VERSION },
     telemetry: {
@@ -93,8 +94,9 @@ export async function POST(req: Request) {
       includeRuntimeContext: { provider: true, agentVersion: true },
     },
     onError: ({ error }) => {
+      // Provider errors were captured per attempt, and Sentry skips those here.
       Sentry.captureException(error, {
-        tags: { provider: PROVIDER, error_type: errorType(error) },
+        tags: { error_type: errorType(error) },
       });
     },
   });

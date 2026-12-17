@@ -4,8 +4,12 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
 export type ProviderName = "groq" | "gemini" | "unoq";
 
-// getModel rejects unknown names, so a typo in AGENT_PROVIDER fails loudly.
+// AGENT_PROVIDER goes first and the others are fallbacks, in this order. getModel
+// rejects unknown names, so a typo fails loudly.
 export const PROVIDER = (process.env.AGENT_PROVIDER || "groq") as ProviderName;
+export const PROVIDERS = Array.from(
+  new Set<ProviderName>([PROVIDER, "groq", "gemini"])
+);
 
 export function getModel(provider: ProviderName) {
   switch (provider) {
