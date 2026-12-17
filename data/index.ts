@@ -127,7 +127,7 @@ export const projects = [
       "/re.svg",
       "/tail.svg",
       "/js.svg",
-      "/solana.svg",
+      "/eth.svg",
       "/hardhat.svg",
     ],
     link: "https://crypto-transfer-web3.vercel.app/",
