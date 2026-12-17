@@ -1,0 +1,102 @@
+import * as Sentry from "@sentry/nextjs";
+import {
+  convertToModelMessages,
+  createUIMessageStreamResponse,
+  isStepCount,
+  safeValidateUIMessages,
+  streamText,
+  toUIMessageStream,
+} from "ai";
+import { z } from "zod";
+
+import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
+import { getModel, PROVIDER } from "@/lib/agent/providers";
+import { tools } from "@/lib/agent/tools";
+import { isRateLimited } from "@/lib/rate-limit";
+
+// Sentry can't trace the AI SDK on the edge runtime.
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const MAX_BODY_CHARS = 100_000;
+
+const INSTRUCTIONS = `You are the assistant on Tushar's portfolio website. You answer questions about Tushar's work: projects, experience, skills, testimonials and how to get in touch.
+Use the tools to look things up and only state what they return. If they don't have the answer, say so.
+Politely decline unrelated requests. Keep answers short and in plain text, without Markdown.`;
+
+const bodySchema = z.object({
+  messages: z.array(z.unknown()).min(1).max(40),
+  conversationId: z.uuid(),
+  userId: z.uuid(),
+});
+
+async function parseBody(req: Request) {
+  const raw = await req.text();
+  if (raw.length > MAX_BODY_CHARS) return null;
+
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  const body = bodySchema.safeParse(json);
+  if (!body.success) return null;
+
+  const validated = await safeValidateUIMessages({
+    messages: body.data.messages,
+  });
+  if (!validated.success) return null;
+
+  // Files are refused because the AI SDK may download the URLs they point to.
+  const messages = validated.data;
+  const allowed = messages.every(
+    (m) => m.role !== "system" && m.parts.every((p) => p.type !== "file")
+  );
+  if (!allowed || messages[messages.length - 1].role !== "user") return null;
+
+  return { ...body.data, messages };
+}
+
+export async function POST(req: Request) {
+  if (!agentEnabled) return new Response("Not found", { status: 404 });
+
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
+  if (isRateLimited(ip || "unknown")) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { "Retry-After": "60" },
+    });
+  }
+
+  const body = await parseBody(req);
+  if (!body) return new Response("Invalid request", { status: 400 });
+
+  // Set before any AI call so every span lands in the right Sentry conversation.
+  Sentry.setConversationId(body.conversationId);
+  Sentry.setUser({ id: body.userId });
+
+  const result = streamText({
+    model: getModel(PROVIDER),
+    instructions: INSTRUCTIONS,
+    messages: await convertToModelMessages(body.messages),
+    tools,
+    stopWhen: isStepCount(5),
+    maxOutputTokens: 4096,
+    maxRetries: 0, // show every provider error, such as a 429, in Sentry
+    abortSignal: req.signal,
+    runtimeContext: { provider: PROVIDER, agentVersion: AGENT_VERSION },
+    telemetry: {
+      functionId: "portfolio-agent",
+      includeRuntimeContext: { provider: true, agentVersion: true },
+    },
+    onError: ({ error }) => {
+      Sentry.captureException(error);
+    },
+  });
+
+  return createUIMessageStreamResponse({
+    stream: toUIMessageStream({ stream: result.stream }),
+  });
+}
