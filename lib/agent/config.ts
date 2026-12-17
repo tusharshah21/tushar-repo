@@ -1,7 +1,5 @@
-export const AGENT_VERSION: string = "v1";
+export const AGENT_VERSION: string = "v2";
 
-// v1 returns contact data unfiltered (including a phone number), so it stays off
-// production. This matters because Vercel makes a new project's first deployment
-// a production one, whatever the branch. Moving to v2 lifts the block.
-export const agentEnabled =
-  AGENT_VERSION !== "v1" || process.env.VERCEL_ENV !== "production";
+// The agent stays off production until Tushar says otherwise. This matters because
+// Vercel makes a new project's first deployment a production one, whatever the branch.
+export const agentEnabled = process.env.VERCEL_ENV !== "production";

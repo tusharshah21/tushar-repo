@@ -1,4 +1,4 @@
-// Runs the v1 test questions against a local dev server and saves the raw results.
+// Runs the test questions against a local dev server and saves the raw results.
 //   1. NODE_OPTIONS="--require ./scripts/usage-probe.cjs" npm run dev
 //   2. node scripts/run-test-questions.mjs [--smoke] [--url=http://localhost:3000]
 //      --only=2,3 --runs=1 repeats just the conversations containing those questions,
@@ -10,10 +10,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { DefaultChatTransport, readUIMessageStream } from "ai";
 
-const VERSION = "v1";
+const VERSION = "v2";
 const arg = (name) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const GAP_MS = 10_000;
+const GAP_MS = 20_000; // up to 3 model calls per question, and Groq allows 10 a minute
 const BASE_URL = arg("url") ?? "http://localhost:3000";
 const RESULTS = new URL("./results/", import.meta.url);
 const USAGE_LOG = new URL("usage.jsonl", RESULTS);
