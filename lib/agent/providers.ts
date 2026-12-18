@@ -10,6 +10,7 @@ export type Link = {
     | ReturnType<typeof google>
     | ReturnType<ReturnType<typeof createOpenAICompatible>>;
   timeoutMs?: number; // unset: whatever is left of the request's time
+  reserve?: number; // skipped with fewer requests than this left today (lib/agent/budget.ts)
 };
 
 const GROQ_TIMEOUT_MS = 15_000;
@@ -21,11 +22,13 @@ export const CHAIN: Link[] = [
     provider: "groq",
     model: groq(env.GROQ_MODEL || "openai/gpt-oss-120b"),
     timeoutMs: GROQ_TIMEOUT_MS,
+    reserve: 15, // leaves the rest of the day's requests to the secondary
   },
   {
     provider: "groq",
     model: groq(env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-20b"),
     timeoutMs: GROQ_TIMEOUT_MS,
+    reserve: 5, // one request makes up to 5 model calls
   },
 ];
 

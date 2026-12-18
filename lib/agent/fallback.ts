@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import * as Sentry from "@sentry/nextjs";
 import { wrapLanguageModel } from "ai";
 
+import { noteLimits, type BudgetMode } from "@/lib/agent/budget";
 import { canFallBack, errorType, shortRetryMs, type ErrorType } from "@/lib/agent/errors";
 import type { Link, ProviderName } from "@/lib/agent/providers";
 
@@ -17,6 +18,7 @@ type Attempt = {
   kind: "first" | "retry" | "fallback";
   reason?: ErrorType; // why the previous attempt failed
   sticky?: string; // the link an earlier step fell back to, where this step starts
+  budgetMode: BudgetMode;
 };
 
 // One model that tries each link of the chain in turn. A failed attempt is an errored
@@ -25,7 +27,7 @@ type Attempt = {
 // step falls back, later steps of the request start from the link that worked.
 // ponytail: an error or timeout after the stream has started isn't retried, because
 // the visitor may already have part of the answer.
-export function modelWithFallback(chain: Link[], deadline: number) {
+export function modelWithFallback(chain: Link[], deadline: number, budgetMode: BudgetMode) {
   let start = 0;
 
   return wrapLanguageModel({
@@ -35,7 +37,7 @@ export function modelWithFallback(chain: Link[], deadline: number) {
       wrapStream: async ({ params }) => {
         const modelCallSpan = Sentry.getActiveSpan();
         const sticky = start > 0 ? `${chain[start].provider} ${chain[start].model.modelId}` : undefined;
-        const attempt: Attempt = { number: 1, kind: "first", sticky };
+        const attempt: Attempt = { number: 1, kind: "first", sticky, budgetMode };
         let lastError: unknown;
 
         for (let i = start; i < chain.length; i++) {
@@ -89,7 +91,7 @@ function streamAttempt(
   provider: ProviderName,
   model: Model,
   params: StreamParams,
-  { number, kind, reason, sticky }: Attempt,
+  { number, kind, reason, sticky, budgetMode }: Attempt,
   timeoutMs: number
 ) {
   return Sentry.startSpanManual(
@@ -104,6 +106,7 @@ function streamAttempt(
         "agent.fallback_reason": reason,
         "agent.timeout_ms": Math.round(timeoutMs),
         "agent.sticky_provider": sticky,
+        "agent.budget_mode": budgetMode,
       },
     },
     async (span) => {
@@ -121,6 +124,8 @@ function streamAttempt(
 
       try {
         const { stream, ...rest } = await model.doStream({ ...params, abortSignal });
+        const left = noteLimits(model.modelId, rest.response?.headers);
+        if (left !== undefined) span.setAttribute("agent.requests_left", left);
         return {
           ...rest,
           stream: stream.pipeThrough(
@@ -139,6 +144,7 @@ function streamAttempt(
           ),
         };
       } catch (error) {
+        noteLimits(model.modelId, (error as { responseHeaders?: Record<string, string> } | null)?.responseHeaders);
         if (!params.abortSignal?.aborted) fail(error);
         span.end();
         throw error;

@@ -1,7 +1,9 @@
 import * as Sentry from "@sentry/nextjs";
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
+  generateId,
   isStepCount,
   safeValidateUIMessages,
   streamText,
@@ -9,6 +11,7 @@ import {
 } from "ai";
 import { z } from "zod";
 
+import { withBudget } from "@/lib/agent/budget";
 import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
 import { modelWithFallback } from "@/lib/agent/fallback";
@@ -21,6 +24,23 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_BODY_CHARS = 100_000;
+
+const RESTING =
+  "The assistant is resting for now, because it has used up today's free model quota. Please try again later, or email Tushar at tusharkumarshah14394@gmail.com.";
+
+// A normal chat reply, so the widget shows it like any answer.
+function resting() {
+  return createUIMessageStreamResponse({
+    stream: createUIMessageStream({
+      execute({ writer }) {
+        const id = generateId();
+        writer.write({ type: "text-start", id });
+        writer.write({ type: "text-delta", id, delta: RESTING });
+        writer.write({ type: "text-end", id });
+      },
+    }),
+  });
+}
 
 const INSTRUCTIONS = `You are the assistant on Tushar's portfolio website. You answer questions about Tushar's work: projects, experience, skills, testimonials and how to get in touch.
 Look things up with the tools and answer only from what they return. If something isn't in the results, say clearly that it isn't listed.
@@ -81,8 +101,13 @@ export async function POST(req: Request) {
   Sentry.setConversationId(body.conversationId);
   Sentry.setUser({ id: body.userId });
 
+  const budget = withBudget(CHAIN);
+  const span = Sentry.getActiveSpan();
+  if (span) Sentry.getRootSpan(span).setAttribute("agent.budget_mode", budget.mode);
+  if (budget.mode === "resting") return resting();
+
   const result = streamText({
-    model: modelWithFallback(CHAIN, deadline),
+    model: modelWithFallback(budget.chain, deadline, budget.mode),
     instructions: INSTRUCTIONS,
     messages: await convertToModelMessages(body.messages),
     tools,
@@ -90,7 +115,7 @@ export async function POST(req: Request) {
     maxOutputTokens: 4096,
     maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,
-    runtimeContext: { provider: CHAIN[0].provider, agentVersion: AGENT_VERSION },
+    runtimeContext: { provider: budget.chain[0].provider, agentVersion: AGENT_VERSION },
     telemetry: {
       functionId: "portfolio-agent",
       includeRuntimeContext: { provider: true, agentVersion: true },
