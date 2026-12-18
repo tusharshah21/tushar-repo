@@ -9,15 +9,16 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 
 const inter = Inter({ subsets: ["latin"] });
 
-const title = "Tushar's Portfolio";
-const description = "Full Stack Developer Crafting Unique Digital Solutions";
+const title = "Tushar Shah | Full Stack Developer Portfolio with AI Assistant";
+const description =
+  "Full stack developer building with React, Next.js and Node.js. Explore my projects and experience, or ask my AI assistant about my work.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://tushars.app"),
   title,
   description,
   alternates: { canonical: "/" },
-  openGraph: { title, description, url: "/", siteName: title, type: "website" },
+  openGraph: { title, description, url: "/", siteName: "Tushar Shah", type: "website" },
 };
 
 export default function RootLayout({
