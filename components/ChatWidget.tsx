@@ -4,8 +4,11 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { useEffect, useRef, useState } from "react";
 import { FaPaperPlane, FaXmark } from "react-icons/fa6";
+import { TbSparkles } from "react-icons/tb";
 
 const USER_ID_KEY = "chat-user-id";
+const NUDGE_KEY = "chat-nudge-seen";
+const LABEL = "Ask my AI assistant";
 
 // Random ID, so Sentry can group one visitor's chats without knowing who they are.
 function getUserId() {
@@ -17,9 +20,16 @@ function getUserId() {
   return id;
 }
 
+function markNudgeSeen() {
+  try {
+    localStorage.setItem(NUDGE_KEY, "1");
+  } catch {}
+}
+
 const ChatWidget = () => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [nudge, setNudge] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   // New conversation on every page load: messages don't survive a reload either.
@@ -33,6 +43,40 @@ const ChatWidget = () => {
   );
   const { messages, sendMessage, status, error } = useChat({ transport });
   const busy = status === "submitted" || status === "streaming";
+
+  // First visit only: marked as seen once shown or once the chat opens, so it never comes back.
+  useEffect(() => {
+    if (open) return;
+    try {
+      if (localStorage.getItem(NUDGE_KEY)) return;
+    } catch {}
+    const show = () => {
+      setNudge(true);
+      markNudgeSeen();
+    };
+
+    // Phones: wait until the visitor has scrolled past the hero, not a timer.
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      const hero = document.getElementById("hero");
+      if (!hero) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting || entry.boundingClientRect.bottom > 0) return;
+        observer.disconnect();
+        show();
+      });
+      observer.observe(hero);
+      return () => observer.disconnect();
+    }
+
+    const timer = setTimeout(show, 4000);
+    return () => clearTimeout(timer);
+  }, [open]);
+
+  const openChat = () => {
+    setNudge(false);
+    markNudgeSeen();
+    setOpen(true);
+  };
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
@@ -133,13 +177,51 @@ const ChatWidget = () => {
           </p>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="rounded-lg border border-white/[.125] bg-black-100 px-5 py-3 text-sm font-medium shadow-2xl hover:border-purple"
-        >
-          Ask about my work
-        </button>
+        <div className="relative">
+          {nudge && (
+            <div
+              role="status"
+              className="absolute bottom-full left-0 mb-3 flex w-max max-w-[15rem] items-start gap-2 rounded-lg border border-white/[.125] bg-black-100 px-3 py-2 text-sm shadow-2xl"
+            >
+              <p>Hi! Ask my AI about my projects.</p>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setNudge(false)}
+                className="mt-0.5 text-white-100 hover:text-white"
+              >
+                <FaXmark />
+              </button>
+              <span
+                aria-hidden
+                className="absolute -bottom-1.5 left-5 h-3 w-3 rotate-45 border-b border-r border-white/[.125] bg-black-100"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            aria-label={LABEL}
+            onClick={openChat}
+            className="group relative flex h-12 w-12 items-center justify-center rounded-full border border-purple bg-black-100 text-sm font-semibold text-white shadow-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple sm:h-14 sm:w-14"
+          >
+            <span aria-hidden className="sm:text-base">
+              TS
+            </span>
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-purple text-black ring-2 ring-black-100 ${
+                nudge ? "motion-safe:animate-pulse" : ""
+              }`}
+            >
+              <TbSparkles className="h-3.5 w-3.5" />
+            </span>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute left-full top-1/2 ml-3 -translate-y-1/2 whitespace-nowrap rounded-md border border-white/[.125] bg-black-100 px-2 py-1 text-xs opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:transition-opacity"
+            >
+              {LABEL}
+            </span>
+          </button>
+        </div>
       )}
     </div>
   );
