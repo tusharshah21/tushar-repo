@@ -52,10 +52,25 @@ const ChatWidget = () => {
     try {
       if (localStorage.getItem(NUDGE_KEY)) return;
     } catch {}
-    const timer = setTimeout(() => {
+    const show = () => {
       setNudge(true);
       markNudgeSeen();
-    }, 4000);
+    };
+
+    // Phones: wait until the visitor has scrolled past the hero, not a timer.
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      const hero = document.getElementById("hero");
+      if (!hero) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting || entry.boundingClientRect.bottom > 0) return;
+        observer.disconnect();
+        show();
+      });
+      observer.observe(hero);
+      return () => observer.disconnect();
+    }
+
+    const timer = setTimeout(show, 4000);
     return () => clearTimeout(timer);
   }, [open]);
 
