@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { DefaultChatTransport, readUIMessageStream } from "ai";
 
-const VERSION = "v2";
+const VERSION = "v3";
 const arg = (name) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const GAP_MS = 20_000; // up to 3 model calls per question, and Groq allows 10 a minute
