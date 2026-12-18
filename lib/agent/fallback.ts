@@ -4,9 +4,9 @@ import * as Sentry from "@sentry/nextjs";
 import { wrapLanguageModel } from "ai";
 
 import { canFallBack, errorType, shortRetryMs, type ErrorType } from "@/lib/agent/errors";
-import { getModel, type ProviderName } from "@/lib/agent/providers";
+import type { Link, ProviderName } from "@/lib/agent/providers";
 
-type Model = ReturnType<typeof getModel>;
+type Model = Link["model"];
 type StreamParams = Parameters<Model["doStream"]>[0];
 type StreamPart =
   Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P>
@@ -18,15 +18,14 @@ type Attempt = {
   reason?: ErrorType; // why the previous attempt failed
 };
 
-// One model that tries each provider in turn. A failed attempt is an errored child
-// span, but the model call itself only fails when every provider has.
-// ponytail: an error after the stream has started isn't retried, because the visitor
-// may already have part of the answer.
-export function modelWithFallback(providers: ProviderName[]) {
-  const models = providers.map((provider) => ({ provider, model: getModel(provider) }));
-
+// One model that tries each link of the chain in turn. A failed attempt is an errored
+// child span, but the model call itself only fails when every link has. Each attempt
+// gets its link's timeout, cut short so the request finishes by the deadline.
+// ponytail: an error or timeout after the stream has started isn't retried, because
+// the visitor may already have part of the answer.
+export function modelWithFallback(chain: Link[], deadline: number) {
   return wrapLanguageModel({
-    model: models[0].model,
+    model: chain[0].model,
     middleware: {
       specificationVersion: "v4",
       wrapStream: async ({ params }) => {
@@ -34,15 +33,18 @@ export function modelWithFallback(providers: ProviderName[]) {
         const attempt: Attempt = { number: 1, kind: "first" };
         let lastError: unknown;
 
-        for (const { provider, model } of models) {
+        for (let i = 0; i < chain.length; i++) {
+          const { provider, model, timeoutMs } = chain[i];
           let retryMs: number | undefined;
           do {
             if (retryMs !== undefined) {
               await sleep(retryMs, undefined, { signal: params.abortSignal });
             }
+            const ms = Math.min(timeoutMs ?? Infinity, deadline - Date.now());
+            if (ms <= 0) throw lastError ?? new DOMException("Out of time", "TimeoutError");
             try {
-              const result = await streamAttempt(provider, model, params, attempt);
-              if (model !== models[0].model && modelCallSpan) {
+              const result = await streamAttempt(provider, model, params, attempt, ms);
+              if (i > 0 && modelCallSpan) {
                 creditFallback(modelCallSpan, provider, model);
               }
               return result;
@@ -81,7 +83,8 @@ function streamAttempt(
   provider: ProviderName,
   model: Model,
   params: StreamParams,
-  { number, kind, reason }: Attempt
+  { number, kind, reason }: Attempt,
+  timeoutMs: number
 ) {
   return Sentry.startSpanManual(
     {
@@ -93,6 +96,7 @@ function streamAttempt(
         "agent.attempt": number,
         "agent.attempt_kind": kind,
         "agent.fallback_reason": reason,
+        "agent.timeout_ms": Math.round(timeoutMs),
       },
     },
     async (span) => {
@@ -103,8 +107,13 @@ function streamAttempt(
         Sentry.captureException(error, { tags: { provider, error_type: type } });
       };
 
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const abortSignal = params.abortSignal
+        ? (AbortSignal as unknown as { any(s: AbortSignal[]): AbortSignal }).any([params.abortSignal, timeout]) // in Node, missing from these DOM types
+        : timeout;
+
       try {
-        const { stream, ...rest } = await model.doStream(params);
+        const { stream, ...rest } = await model.doStream({ ...params, abortSignal });
         return {
           ...rest,
           stream: stream.pipeThrough(
@@ -114,7 +123,11 @@ function streamAttempt(
                 controller.enqueue(chunk);
               },
               flush: () => span.end(),
-              cancel: () => span.end(), // the visitor left; missing from TypeScript's types
+              // The visitor left or the attempt timed out; missing from TypeScript's types.
+              cancel: () => {
+                if (timeout.aborted) fail(timeout.reason);
+                span.end();
+              },
             } as Transformer<StreamPart, StreamPart>)
           ),
         };

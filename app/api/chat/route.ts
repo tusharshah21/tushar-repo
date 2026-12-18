@@ -12,7 +12,7 @@ import { z } from "zod";
 import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
 import { modelWithFallback } from "@/lib/agent/fallback";
-import { PROVIDER, PROVIDERS } from "@/lib/agent/providers";
+import { CHAIN } from "@/lib/agent/providers";
 import { tools } from "@/lib/agent/tools";
 import { isRateLimited } from "@/lib/rate-limit";
 
@@ -64,6 +64,7 @@ async function parseBody(req: Request) {
 
 export async function POST(req: Request) {
   if (!agentEnabled) return new Response("Not found", { status: 404 });
+  const deadline = Date.now() + (maxDuration - 5) * 1000; // time left to close the stream
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
   if (isRateLimited(ip || "unknown")) {
@@ -81,7 +82,7 @@ export async function POST(req: Request) {
   Sentry.setUser({ id: body.userId });
 
   const result = streamText({
-    model: modelWithFallback(PROVIDERS),
+    model: modelWithFallback(CHAIN, deadline),
     instructions: INSTRUCTIONS,
     messages: await convertToModelMessages(body.messages),
     tools,
@@ -89,7 +90,7 @@ export async function POST(req: Request) {
     maxOutputTokens: 4096,
     maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,
-    runtimeContext: { provider: PROVIDER, agentVersion: AGENT_VERSION },
+    runtimeContext: { provider: CHAIN[0].provider, agentVersion: AGENT_VERSION },
     telemetry: {
       functionId: "portfolio-agent",
       includeRuntimeContext: { provider: true, agentVersion: true },

@@ -2,36 +2,43 @@ import { google } from "@ai-sdk/google";
 import { groq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
-export type ProviderName = "groq" | "gemini" | "unoq";
+export type ProviderName = "groq" | "unoq" | "gemini";
+export type Link = {
+  provider: ProviderName;
+  model:
+    | ReturnType<typeof groq>
+    | ReturnType<typeof google>
+    | ReturnType<ReturnType<typeof createOpenAICompatible>>;
+  timeoutMs?: number; // unset: whatever is left of the request's time
+};
 
-// AGENT_PROVIDER goes first and the others are fallbacks, in this order. getModel
-// rejects unknown names, so a typo fails loudly.
-export const PROVIDER = (process.env.AGENT_PROVIDER || "groq") as ProviderName;
-export const PROVIDERS = Array.from(
-  new Set<ProviderName>([PROVIDER, "groq", "gemini"])
-);
+const GROQ_TIMEOUT_MS = 15_000;
+const env = process.env;
 
-export function getModel(provider: ProviderName) {
-  switch (provider) {
-    case "groq":
-      return groq(process.env.GROQ_MODEL || "openai/gpt-oss-120b");
+// The models the agent tries, in this order.
+export const CHAIN: Link[] = [
+  {
+    provider: "groq",
+    model: groq(env.GROQ_MODEL || "openai/gpt-oss-120b"),
+    timeoutMs: GROQ_TIMEOUT_MS,
+  },
+  {
+    provider: "groq",
+    model: groq(env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-20b"),
+    timeoutMs: GROQ_TIMEOUT_MS,
+  },
+];
 
-    case "gemini":
-      return google(process.env.GEMINI_MODEL || "gemini-3.8-flash");
+// Arduino UNO Q running llama.cpp's OpenAI-compatible server.
+if (env.UNOQ_BASE_URL) {
+  const unoq = createOpenAICompatible({
+    name: "unoq",
+    baseURL: env.UNOQ_BASE_URL,
+    includeUsage: true, // streamed responses omit token counts without this
+  });
+  CHAIN.push({ provider: "unoq", model: unoq(env.UNOQ_MODEL || "unoq-local") });
+}
 
-    // Arduino UNO Q running llama.cpp's OpenAI-compatible server. Not used yet.
-    case "unoq": {
-      const baseURL = process.env.UNOQ_BASE_URL;
-      if (!baseURL) throw new Error("UNOQ_BASE_URL is not set");
-      const unoq = createOpenAICompatible({
-        name: "unoq",
-        baseURL,
-        includeUsage: true, // streamed responses omit token counts without this
-      });
-      return unoq(process.env.UNOQ_MODEL || "unoq-local");
-    }
-
-    default:
-      throw new Error(`Unknown AGENT_PROVIDER: ${provider}`);
-  }
+if (env.GEMINI_FALLBACK === "true") {
+  CHAIN.push({ provider: "gemini", model: google(env.GEMINI_MODEL || "gemini-3.8-flash") });
 }
