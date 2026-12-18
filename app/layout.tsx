@@ -4,7 +4,6 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "./provider";
 import ChatWidget from "@/components/ChatWidget";
-import { agentEnabled } from "@/lib/agent/config";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 
@@ -33,7 +32,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           {children}
-          {agentEnabled && <ChatWidget />}
+          <ChatWidget />
         </ThemeProvider>
         <Analytics />
         <SpeedInsights />

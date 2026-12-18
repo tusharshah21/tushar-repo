@@ -12,7 +12,7 @@ import {
 import { z } from "zod";
 
 import { withBudget } from "@/lib/agent/budget";
-import { AGENT_VERSION, agentEnabled } from "@/lib/agent/config";
+import { AGENT_VERSION } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
 import { modelWithFallback } from "@/lib/agent/fallback";
 import { CHAIN } from "@/lib/agent/providers";
@@ -83,7 +83,6 @@ async function parseBody(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!agentEnabled) return new Response("Not found", { status: 404 });
   const deadline = Date.now() + (maxDuration - 5) * 1000; // time left to close the stream
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
