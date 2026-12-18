@@ -4,7 +4,7 @@ Welcome to my portfolio built with Next.js! This project showcases my work, skil
 
 ## 🚀 Live Demo
 
-Check out the live demo of my portfolio [here](https://tushar-portfolio-lemon.vercel.app/).
+Check out the live demo of my portfolio [here](https://tushars.app).
 
 [![Deployed with Vercel](https://www.datocms-assets.com/31049/1618983297-powered-by-vercel.svg)](https://vercel.com?utm_source=your-username&utm_campaign=oss)
 
