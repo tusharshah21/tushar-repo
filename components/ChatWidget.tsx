@@ -3,10 +3,8 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { FaPaperPlane, FaXmark } from "react-icons/fa6";
 import { TbSparkles } from "react-icons/tb";
-import photo from "@/public/profile.png";
 
 const USER_ID_KEY = "chat-user-id";
 const NUDGE_KEY = "chat-nudge-seen";
@@ -204,16 +202,10 @@ const ChatWidget = () => {
             type="button"
             aria-label={LABEL}
             onClick={openChat}
-            className="group relative block h-12 w-12 rounded-full border border-white/[.125] bg-black-100 shadow-2xl hover:border-purple focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple sm:h-14 sm:w-14"
+            className="group relative flex h-12 w-12 items-center justify-center rounded-full border border-purple bg-black-100 text-sm font-semibold text-white shadow-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple sm:h-14 sm:w-14"
           >
-            <span className="absolute inset-0 overflow-hidden rounded-full">
-              <Image
-                src={photo}
-                alt=""
-                fill
-                sizes="112px"
-                className="scale-[2] object-cover object-[50%_45%]"
-              />
+            <span aria-hidden className="sm:text-base">
+              TS
             </span>
             <span
               className={`absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-purple text-black ring-2 ring-black-100 ${
