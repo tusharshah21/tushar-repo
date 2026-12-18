@@ -1,4 +1,4 @@
-export type ErrorType = "rate_limit" | "overloaded" | "timeout" | "other";
+export type ErrorType = "auth" | "rate_limit" | "overloaded" | "timeout" | "other";
 
 // Provider errors carry the HTTP status. Network and setup errors have none.
 export const statusOf = (error: unknown) =>
@@ -7,6 +7,7 @@ export const statusOf = (error: unknown) =>
 export function errorType(error: unknown): ErrorType {
   if ((error as Error | null)?.name === "TimeoutError") return "timeout";
   const status = statusOf(error);
+  if (status === 401 || status === 403) return "auth";
   if (status === 429) return "rate_limit";
   if (status === 503 || status === 529) return "overloaded";
   return "other";
