@@ -16,24 +16,29 @@ type Attempt = {
   number: number;
   kind: "first" | "retry" | "fallback";
   reason?: ErrorType; // why the previous attempt failed
+  sticky?: string; // the link an earlier step fell back to, where this step starts
 };
 
 // One model that tries each link of the chain in turn. A failed attempt is an errored
 // child span, but the model call itself only fails when every link has. Each attempt
-// gets its link's timeout, cut short so the request finishes by the deadline.
+// gets its link's timeout, cut short so the request finishes by the deadline. Once a
+// step falls back, later steps of the request start from the link that worked.
 // ponytail: an error or timeout after the stream has started isn't retried, because
 // the visitor may already have part of the answer.
 export function modelWithFallback(chain: Link[], deadline: number) {
+  let start = 0;
+
   return wrapLanguageModel({
     model: chain[0].model,
     middleware: {
       specificationVersion: "v4",
       wrapStream: async ({ params }) => {
         const modelCallSpan = Sentry.getActiveSpan();
-        const attempt: Attempt = { number: 1, kind: "first" };
+        const sticky = start > 0 ? `${chain[start].provider} ${chain[start].model.modelId}` : undefined;
+        const attempt: Attempt = { number: 1, kind: "first", sticky };
         let lastError: unknown;
 
-        for (let i = 0; i < chain.length; i++) {
+        for (let i = start; i < chain.length; i++) {
           const { provider, model, timeoutMs } = chain[i];
           let retryMs: number | undefined;
           do {
@@ -47,6 +52,7 @@ export function modelWithFallback(chain: Link[], deadline: number) {
               if (i > 0 && modelCallSpan) {
                 creditFallback(modelCallSpan, provider, model);
               }
+              start = i;
               return result;
             } catch (error) {
               if (params.abortSignal?.aborted || !canFallBack(error)) throw error;
@@ -83,7 +89,7 @@ function streamAttempt(
   provider: ProviderName,
   model: Model,
   params: StreamParams,
-  { number, kind, reason }: Attempt,
+  { number, kind, reason, sticky }: Attempt,
   timeoutMs: number
 ) {
   return Sentry.startSpanManual(
@@ -97,6 +103,7 @@ function streamAttempt(
         "agent.attempt_kind": kind,
         "agent.fallback_reason": reason,
         "agent.timeout_ms": Math.round(timeoutMs),
+        "agent.sticky_provider": sticky,
       },
     },
     async (span) => {
