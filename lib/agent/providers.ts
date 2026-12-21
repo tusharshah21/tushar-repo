@@ -2,7 +2,7 @@ import { google } from "@ai-sdk/google";
 import { groq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
-import { DEV } from "@/lib/agent/experiment";
+import { DEV, edgeMetadata } from "@/lib/agent/experiment";
 
 export type ProviderName = "groq" | "unoq" | "gemini";
 export type Link = {
@@ -40,6 +40,18 @@ if (env.UNOQ_BASE_URL) {
     name: "unoq",
     baseURL: env.UNOQ_BASE_URL,
     includeUsage: true, // streamed responses omit token counts without this
+    metadataExtractor: {
+      extractMetadata: async ({ parsedBody }) => edgeMetadata(parsedBody),
+      createStreamExtractor: () => {
+        let last: unknown; // llama-server puts its timings on the final chunk
+        return {
+          processChunk: (chunk) => {
+            if (edgeMetadata(chunk)) last = chunk;
+          },
+          buildMetadata: () => edgeMetadata(last),
+        };
+      },
+    },
   });
   CHAIN.push({ provider: "unoq", model: unoq(env.UNOQ_MODEL || "unoq-local") });
 }

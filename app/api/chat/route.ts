@@ -105,6 +105,9 @@ export async function POST(req: Request) {
   const budget = withBudget(CHAIN);
   const span = Sentry.getActiveSpan();
   if (span) Sentry.getRootSpan(span).setAttribute("agent.budget_mode", budget.mode);
+  if (span && DEV.firstStepToolChoice) {
+    Sentry.getRootSpan(span).setAttribute("agent.first_step_tool_choice", DEV.firstStepToolChoice);
+  }
   if (budget.mode === "resting") return resting();
 
   const result = streamText({
@@ -113,6 +116,11 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(body.messages),
     tools,
     stopWhen: isStepCount(5),
+    // Dev only: the first step must call a tool. Spreading undefined adds nothing.
+    ...(DEV.firstStepToolChoice && {
+      prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+        stepNumber === 0 ? { toolChoice: DEV.firstStepToolChoice } : undefined,
+    }),
     maxOutputTokens: 4096,
     maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,
