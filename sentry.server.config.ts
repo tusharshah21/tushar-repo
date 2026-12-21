@@ -2,11 +2,16 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { EXPERIMENT } from "@/lib/agent/experiment";
 import { failureHooks } from "@/lib/agent/span-errors";
 import { dataCollection } from "@/lib/sentry-privacy";
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
+
+  // Dev-only experiment runs get their own environment. Spreading false adds nothing,
+  // so outside next dev the options are exactly as before.
+  ...(EXPERIMENT && { environment: "edge-experiment" }),
 
   // Trace every request. Lower this if traffic grows.
   tracesSampleRate: 1,

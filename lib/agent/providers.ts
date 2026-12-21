@@ -2,6 +2,8 @@ import { google } from "@ai-sdk/google";
 import { groq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
+import { DEV, edgeMetadata } from "@/lib/agent/experiment";
+
 export type ProviderName = "groq" | "unoq" | "gemini";
 export type Link = {
   provider: ProviderName;
@@ -38,10 +40,29 @@ if (env.UNOQ_BASE_URL) {
     name: "unoq",
     baseURL: env.UNOQ_BASE_URL,
     includeUsage: true, // streamed responses omit token counts without this
+    metadataExtractor: {
+      extractMetadata: async ({ parsedBody }) => edgeMetadata(parsedBody),
+      createStreamExtractor: () => {
+        let last: unknown; // llama-server puts its timings on the final chunk
+        return {
+          processChunk: (chunk) => {
+            if (edgeMetadata(chunk)) last = chunk;
+          },
+          buildMetadata: () => edgeMetadata(last),
+        };
+      },
+    },
   });
   CHAIN.push({ provider: "unoq", model: unoq(env.UNOQ_MODEL || "unoq-local") });
 }
 
 if (env.GEMINI_FALLBACK === "true") {
   CHAIN.push({ provider: "gemini", model: google(env.GEMINI_MODEL || "gemini-3.8-flash") });
+}
+
+// Dev only (lib/agent/experiment.ts): keep just the forced provider's links.
+if (DEV.forceProvider) {
+  const only = CHAIN.filter((link) => link.provider === DEV.forceProvider);
+  if (!only.length) throw new Error(`AGENT_FORCE_PROVIDER=${DEV.forceProvider} isn't in the chain`);
+  CHAIN.splice(0, CHAIN.length, ...only);
 }

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { withBudget } from "@/lib/agent/budget";
 import { AGENT_VERSION } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
+import { DEV } from "@/lib/agent/experiment";
 import { modelWithFallback } from "@/lib/agent/fallback";
 import { CHAIN } from "@/lib/agent/providers";
 import { tools } from "@/lib/agent/tools";
@@ -83,7 +84,8 @@ async function parseBody(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const deadline = Date.now() + (maxDuration - 5) * 1000; // time left to close the stream
+  // Time left to close the stream. DEV.deadlineMs is unset outside next dev.
+  const deadline = Date.now() + (DEV.deadlineMs ?? (maxDuration - 5) * 1000);
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
   if (isRateLimited(ip || "unknown")) {
@@ -103,6 +105,9 @@ export async function POST(req: Request) {
   const budget = withBudget(CHAIN);
   const span = Sentry.getActiveSpan();
   if (span) Sentry.getRootSpan(span).setAttribute("agent.budget_mode", budget.mode);
+  if (span && DEV.firstStepToolChoice) {
+    Sentry.getRootSpan(span).setAttribute("agent.first_step_tool_choice", DEV.firstStepToolChoice);
+  }
   if (budget.mode === "resting") return resting();
 
   const result = streamText({
@@ -111,6 +116,11 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(body.messages),
     tools,
     stopWhen: isStepCount(5),
+    // Dev only: the first step must call a tool. Spreading undefined adds nothing.
+    ...(DEV.firstStepToolChoice && {
+      prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+        stepNumber === 0 ? { toolChoice: DEV.firstStepToolChoice } : undefined,
+    }),
     maxOutputTokens: 4096,
     maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,

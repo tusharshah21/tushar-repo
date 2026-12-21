@@ -132,6 +132,12 @@ function streamAttempt(
             new TransformStream({
               transform(chunk, controller) {
                 if (chunk.type === "error") fail(chunk.error);
+                // The UNO Q's own prompt and cache numbers (lib/agent/experiment.ts).
+                if (chunk.type === "finish") {
+                  for (const [key, value] of Object.entries(chunk.providerMetadata?.edge ?? {})) {
+                    if (typeof value === "number") span.setAttribute(`agent.edge.${key}`, value);
+                  }
+                }
                 controller.enqueue(chunk);
               },
               flush: () => span.end(),
