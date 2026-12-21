@@ -24,13 +24,19 @@ export const failureHooks: Pick<Hooks, "onSpanStart" | "onSpanEnd"> = {
     if (type !== "languageModelCall") return;
 
     const agentSpan = agentSpans.get(callId) ?? span;
-    const model = Sentry.spanToJSON(span).attributes["gen_ai.request.model"];
+    const attributes = Sentry.spanToJSON(span).attributes;
+    const model = attributes["gen_ai.request.model"];
     if (typeof model === "string") agentSpan.setAttribute("gen_ai.request.model", model);
 
-    if (error) {
+    // A stream that broke part-way ends without an error here; lib/agent/fallback.ts
+    // marks the model span instead.
+    const failure = error ? errorType(error) : attributes["agent.error_type"];
+    if (typeof failure === "string") {
+      const message =
+        error instanceof Error ? error.message : String(attributes["agent.error_message"] ?? "model_error");
       for (const s of [span, agentSpan, Sentry.getRootSpan(agentSpan)]) {
-        s.setAttribute("agent.error_type", errorType(error));
-        s.setStatus({ code: 2, message: error instanceof Error ? error.message : "model_error" });
+        s.setAttribute("agent.error_type", failure);
+        s.setStatus({ code: 2, message });
       }
     }
   },
