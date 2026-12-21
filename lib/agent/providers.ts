@@ -2,6 +2,8 @@ import { google } from "@ai-sdk/google";
 import { groq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
+import { DEV } from "@/lib/agent/experiment";
+
 export type ProviderName = "groq" | "unoq" | "gemini";
 export type Link = {
   provider: ProviderName;
@@ -44,4 +46,11 @@ if (env.UNOQ_BASE_URL) {
 
 if (env.GEMINI_FALLBACK === "true") {
   CHAIN.push({ provider: "gemini", model: google(env.GEMINI_MODEL || "gemini-3.8-flash") });
+}
+
+// Dev only (lib/agent/experiment.ts): keep just the forced provider's links.
+if (DEV.forceProvider) {
+  const only = CHAIN.filter((link) => link.provider === DEV.forceProvider);
+  if (!only.length) throw new Error(`AGENT_FORCE_PROVIDER=${DEV.forceProvider} isn't in the chain`);
+  CHAIN.splice(0, CHAIN.length, ...only);
 }

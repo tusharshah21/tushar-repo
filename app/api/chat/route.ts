@@ -14,6 +14,7 @@ import { z } from "zod";
 import { withBudget } from "@/lib/agent/budget";
 import { AGENT_VERSION } from "@/lib/agent/config";
 import { errorType } from "@/lib/agent/errors";
+import { DEV } from "@/lib/agent/experiment";
 import { modelWithFallback } from "@/lib/agent/fallback";
 import { CHAIN } from "@/lib/agent/providers";
 import { tools } from "@/lib/agent/tools";
@@ -83,7 +84,8 @@ async function parseBody(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const deadline = Date.now() + (maxDuration - 5) * 1000; // time left to close the stream
+  // Time left to close the stream. DEV.deadlineMs is unset outside next dev.
+  const deadline = Date.now() + (DEV.deadlineMs ?? (maxDuration - 5) * 1000);
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
   if (isRateLimited(ip || "unknown")) {
