@@ -5,6 +5,7 @@ import { wrapLanguageModel } from "ai";
 
 import { noteLimits, type BudgetMode } from "@/lib/agent/budget";
 import { canFallBack, errorType, shortRetryMs, type ErrorType } from "@/lib/agent/errors";
+import { endOnBreak } from "@/lib/agent/stream-guard";
 import type { Link, ProviderName } from "@/lib/agent/providers";
 
 type Model = Link["model"];
@@ -50,7 +51,7 @@ export function modelWithFallback(chain: Link[], deadline: number, budgetMode: B
             const ms = Math.min(timeoutMs ?? Infinity, deadline - Date.now());
             if (ms <= 0) throw lastError ?? new DOMException("Out of time", "TimeoutError");
             try {
-              const result = await streamAttempt(provider, model, params, attempt, ms);
+              const result = await streamAttempt(provider, model, params, attempt, ms, modelCallSpan);
               if (i > 0 && modelCallSpan) {
                 creditFallback(modelCallSpan, provider, model);
               }
@@ -92,7 +93,8 @@ function streamAttempt(
   model: Model,
   params: StreamParams,
   { number, kind, reason, sticky, budgetMode }: Attempt,
-  timeoutMs: number
+  timeoutMs: number,
+  modelCallSpan: ReturnType<typeof Sentry.getActiveSpan>
 ) {
   return Sentry.startSpanManual(
     {
@@ -128,20 +130,25 @@ function streamAttempt(
         if (left !== undefined) span.setAttribute("agent.requests_left", left);
         return {
           ...rest,
-          stream: stream.pipeThrough(
-            new TransformStream({
-              transform(chunk, controller) {
-                if (chunk.type === "error") fail(chunk.error);
-                controller.enqueue(chunk);
-              },
-              flush: () => span.end(),
-              // The visitor left or the attempt timed out; missing from TypeScript's types.
-              cancel: () => {
-                if (timeout.aborted) fail(timeout.reason);
-                span.end();
-              },
-            } as Transformer<StreamPart, StreamPart>)
-          ),
+          stream: endOnBreak(stream, {
+            chunk: (chunk) => {
+              if (chunk.type === "error") fail(chunk.error);
+            },
+            // Timed out or dropped after the first tokens. The SDK doesn't report an error
+            // part as a failed model call, so mark the model span for lib/agent/span-errors.ts.
+            broke: (error) => {
+              fail(error);
+              modelCallSpan?.setAttributes({
+                "agent.error_type": errorType(error),
+                "agent.error_message": error instanceof Error ? error.message : String(error),
+              });
+              return { type: "error", error } as StreamPart;
+            },
+            end: (how) => {
+              if (how === "cancel" && timeout.aborted) fail(timeout.reason);
+              span.end();
+            },
+          }),
         };
       } catch (error) {
         noteLimits(model.modelId, (error as { responseHeaders?: Record<string, string> } | null)?.responseHeaders);
