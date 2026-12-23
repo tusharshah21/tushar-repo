@@ -13,10 +13,12 @@ import { z } from "zod";
 
 import { withBudget } from "@/lib/agent/budget";
 import { AGENT_VERSION } from "@/lib/agent/config";
+import { apologizeIfEmpty, MAX_STEPS, stepSettings, wroteText } from "@/lib/agent/empty-answer";
 import { errorType } from "@/lib/agent/errors";
 import { DEV } from "@/lib/agent/experiment";
 import { modelWithFallback } from "@/lib/agent/fallback";
 import { CHAIN } from "@/lib/agent/providers";
+import { markEmptyAnswer } from "@/lib/agent/span-errors";
 import { tools } from "@/lib/agent/tools";
 import { isRateLimited } from "@/lib/rate-limit";
 
@@ -25,6 +27,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_BODY_CHARS = 100_000;
+const MAX_USER_CHARS = 1_000; // the widget's input allows the same
 
 const RESTING =
   "The assistant is resting for now, because it has used up today's free model quota. Please try again later, or email Tushar at tusharkumarshah14394@gmail.com.";
@@ -73,10 +76,16 @@ async function parseBody(req: Request) {
   });
   if (!validated.success) return null;
 
-  // Files are refused because the AI SDK may download the URLs they point to.
+  // Files are refused because the AI SDK may download the URLs they point to. Only the
+  // visitor's messages are length-checked: the agent's earlier answers can be longer.
   const messages = validated.data;
+  const textLength = (m: (typeof messages)[number]) =>
+    m.parts.reduce((n, p) => n + (p.type === "text" ? p.text.length : 0), 0);
   const allowed = messages.every(
-    (m) => m.role !== "system" && m.parts.every((p) => p.type !== "file")
+    (m) =>
+      m.role !== "system" &&
+      m.parts.every((p) => p.type !== "file") &&
+      (m.role !== "user" || textLength(m) <= MAX_USER_CHARS)
   );
   if (!allowed || messages[messages.length - 1].role !== "user") return null;
 
@@ -115,12 +124,9 @@ export async function POST(req: Request) {
     instructions: INSTRUCTIONS,
     messages: await convertToModelMessages(body.messages),
     tools,
-    stopWhen: isStepCount(5),
-    // Dev only: the first step must call a tool. Spreading undefined adds nothing.
-    ...(DEV.firstStepToolChoice && {
-      prepareStep: ({ stepNumber }: { stepNumber: number }) =>
-        stepNumber === 0 ? { toolChoice: DEV.firstStepToolChoice } : undefined,
-    }),
+    stopWhen: isStepCount(MAX_STEPS),
+    // The last step must answer; dev only, the first step must call a tool.
+    prepareStep: ({ stepNumber }) => stepSettings(stepNumber, DEV.firstStepToolChoice),
     maxOutputTokens: 4096,
     maxRetries: 0, // modelWithFallback does the retrying
     abortSignal: req.signal,
@@ -128,6 +134,12 @@ export async function POST(req: Request) {
     telemetry: {
       functionId: "portfolio-agent",
       includeRuntimeContext: { provider: true, agentVersion: true },
+    },
+    // No text at all, and the run didn't fail and the visitor didn't leave.
+    onEnd: ({ callId, content, finishReason }) => {
+      if (finishReason !== "error" && !req.signal.aborted && !wroteText(content)) {
+        markEmptyAnswer(callId);
+      }
     },
     onError: ({ error }) => {
       // Provider errors were captured per attempt, and Sentry skips those here.
@@ -139,6 +151,6 @@ export async function POST(req: Request) {
 
   return createUIMessageStreamResponse({
     // Visitors only get the answer, not the model's reasoning.
-    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false }),
+    stream: apologizeIfEmpty(toUIMessageStream({ stream: result.stream, sendReasoning: false })),
   });
 }
