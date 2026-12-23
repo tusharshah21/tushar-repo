@@ -118,6 +118,16 @@ function streamAttempt(
         span.setStatus({ code: 2, message: error instanceof Error ? error.message : type });
         Sentry.captureException(error, { tags: { provider, error_type: type } });
       };
+      // The SDK doesn't report an error part as a failed model call, so mark the model
+      // span for lib/agent/span-errors.ts, which copies it up to the agent and request.
+      const failCall = (error: unknown) => {
+        fail(error);
+        const message = (error as { message?: unknown } | null)?.message;
+        modelCallSpan?.setAttributes({
+          "agent.error_type": errorType(error),
+          "agent.error_message": typeof message === "string" ? message : String(error),
+        });
+      };
 
       const timeout = AbortSignal.timeout(timeoutMs);
       const abortSignal = params.abortSignal
@@ -132,7 +142,7 @@ function streamAttempt(
           ...rest,
           stream: endOnBreak(stream, {
             chunk: (chunk) => {
-              if (chunk.type === "error") fail(chunk.error);
+              if (chunk.type === "error") failCall(chunk.error); // sent by the provider mid-stream
               // The UNO Q's own prompt and cache numbers (lib/agent/experiment.ts).
               if (chunk.type === "finish") {
                 for (const [key, value] of Object.entries(chunk.providerMetadata?.edge ?? {})) {
@@ -140,14 +150,9 @@ function streamAttempt(
                 }
               }
             },
-            // Timed out or dropped after the first tokens. The SDK doesn't report an error
-            // part as a failed model call, so mark the model span for lib/agent/span-errors.ts.
+            // Timed out or dropped after the first tokens.
             broke: (error) => {
-              fail(error);
-              modelCallSpan?.setAttributes({
-                "agent.error_type": errorType(error),
-                "agent.error_message": error instanceof Error ? error.message : String(error),
-              });
+              failCall(error);
               return { type: "error", error } as StreamPart;
             },
             end: (how) => {
