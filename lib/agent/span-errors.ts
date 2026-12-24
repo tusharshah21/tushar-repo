@@ -6,7 +6,21 @@ type Hooks = NonNullable<Parameters<typeof Sentry.vercelAIIntegration>[0]>;
 type Span = Parameters<NonNullable<Hooks["onSpanStart"]>>[0];
 
 const callIdOf = (event: unknown) => (event as { callId?: string }).callId ?? "";
-const agentSpans = new Map<string, Span>();
+// The Sentry setup and the route are separate bundles, each with its own copy of this
+// module, so the map is kept on globalThis for markEmptyAnswer to see the hooks' spans.
+const agentSpans = ((globalThis as { agentSpans?: Map<string, Span> }).agentSpans ??= new Map());
+
+// A run that finished without writing any text (the visitor gets an apology instead, see
+// lib/agent/empty-answer.ts). Called from the route's onEnd, before the agent span ends.
+export function markEmptyAnswer(callId: string) {
+  const message = "The agent finished without writing an answer";
+  const agentSpan = agentSpans.get(callId);
+  for (const s of agentSpan ? [agentSpan, Sentry.getRootSpan(agentSpan)] : []) {
+    s.setAttribute("agent.error_type", "empty_answer");
+    s.setStatus({ code: 2, message });
+  }
+  Sentry.captureException(new Error(message), { tags: { error_type: "empty_answer" } });
+}
 
 // The error only reaches the model span. Without this, an agent run that fails after
 // a tool call still looks "ok", and so does the request (HTTP 200, error mid-stream).

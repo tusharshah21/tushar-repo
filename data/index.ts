@@ -347,9 +347,4 @@ export const socialMedia = [
     img: "/insta.svg",
     link: "https://www.instagram.com/shahtusharkumar/",
   },
-  {
-    id: 5,
-    img: "/wha.svg",
-    link: "https://wa.me/+917300559866",
-  },
 ];
